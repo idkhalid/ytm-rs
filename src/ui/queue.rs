@@ -1574,6 +1574,54 @@ mod tests {
     }
 
     #[test]
+    fn fifo_up_next_keeps_independent_markers_for_duplicate_track_ids() {
+        let mut q = queue(&["x", "p1", "p2"], 0, Repeat::Off);
+        q.fifo_up_next = true;
+
+        // Queueing a track already in the remaining playlist keeps a separate up_next entry.
+        assert!(!q.enqueue(track("p1")));
+        assert_eq!(ids(&q), ["x", "p1", "p1", "p2"]);
+        assert!(q.entries[1].up_next);
+        assert!(!q.entries[2].up_next);
+
+        // Next queued track goes after the queued copy of p1, not the playlist copy.
+        assert!(!q.enqueue(track("b")));
+        assert_eq!(ids(&q), ["x", "p1", "b", "p1", "p2"]);
+        assert!(q.entries[1].up_next);
+        assert!(q.entries[2].up_next);
+        assert!(!q.entries[3].up_next);
+
+        // Removing the queued copy leaves the playlist copy unmarked.
+        assert!(q.remove(1).is_some());
+        assert_eq!(ids(&q), ["x", "b", "p1", "p2"]);
+        assert!(q.entries[1].up_next);
+        assert!(!q.entries[2].up_next);
+
+        assert!(!q.enqueue(track("c")));
+        assert_eq!(ids(&q), ["x", "b", "c", "p1", "p2"]);
+    }
+
+    #[test]
+    fn fifo_up_next_undo_restores_up_next_markers() {
+        let mut q = queue(&["x", "p1", "p2"], 0, Repeat::Off);
+        q.fifo_up_next = true;
+        assert!(!q.enqueue(track("a")));
+        assert!(!q.enqueue(track("b")));
+        let saved = q.remove(1).unwrap();
+        assert_eq!(ids(&q), ["x", "b", "p1", "p2"]);
+
+        assert!(q.restore(saved, |_| true).is_some());
+        assert_eq!(ids(&q), ["x", "a", "b", "p1", "p2"]);
+        assert!(!q.entries[0].up_next);
+        assert!(q.entries[1].up_next);
+        assert!(q.entries[2].up_next);
+        assert!(!q.entries[3].up_next);
+
+        assert!(!q.enqueue(track("c")));
+        assert_eq!(ids(&q), ["x", "a", "b", "c", "p1", "p2"]);
+    }
+
+    #[test]
     fn undoing_a_removal_brings_back_the_queue_as_it_was() {
         // A song played before the current one: the current one moves up a place.
         let mut q = queue(&["a", "b", "c", "d"], 2, Repeat::Off);
