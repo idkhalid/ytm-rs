@@ -197,6 +197,8 @@ impl App {
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
+                } else if self.queue.fifo_up_next {
+                    self.prefetch_next();
                 }
             }
             Action::Go(p) => self.go(p),
@@ -699,7 +701,7 @@ impl App {
         self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
         if start {
             self.play_current();
-        } else if next {
+        } else if next || self.queue.fifo_up_next {
             self.prefetch_next();
         }
     }

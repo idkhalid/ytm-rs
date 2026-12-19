@@ -888,6 +888,7 @@ pub struct App {
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
     shuffle_unplayed_albums: bool,
+    fifo_up_next: bool,
     smart_seed: Option<String>,
     /// The last song ended with nothing after it: radio carries on from there.
     ended: bool,
@@ -1639,6 +1640,7 @@ impl App {
             radio_top_up: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             shuffle_unplayed_albums: get("shuffle_unplayed_albums").is_some_and(|v| v == "1"),
+            fifo_up_next: get("fifo_up_next").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,
             seek_drag: None,
@@ -1785,6 +1787,7 @@ impl App {
             home_mood: false,
         };
         app.queue.hide_explicit = hide_explicit;
+        app.queue.fifo_up_next = app.fifo_up_next;
         app.find.hide_explicit = hide_explicit;
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         app.request_liked(false);
@@ -3282,6 +3285,7 @@ impl App {
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
+        storage.set_string("fifo_up_next", b(self.fifo_up_next));
         storage.set_string("jam_name", self.jam.name.clone());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),

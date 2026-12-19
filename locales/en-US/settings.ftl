@@ -61,6 +61,8 @@ settings-switching = Switching…
 
 settings-autoplay = Autoplay
 settings-autoplay-desc = Keep playing similar songs when the queue ends.
+settings-fifo-up-next = Queue added songs before remaining tracks
+settings-fifo-up-next-desc = Add to queue puts songs right after the current song and any songs you already queued, in the order you add them, ahead of the rest of the playlist or autoplay.
 settings-pick-up-queue = Pick up the queue from other devices
 settings-pick-up-queue-desc = When nothing is playing here, bring in the queue you last played on your phone or elsewhere, paused. Needs Premium.
 settings-resume-on-open = Resume playback when the app opens

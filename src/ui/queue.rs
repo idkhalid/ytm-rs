@@ -16,6 +16,8 @@ pub struct Entry {
     /// The playlist row it was played from, when that's known: Remove from playlist takes
     /// out that row and no other copy of the song.
     pub row: Option<Arc<Row>>,
+    /// Queued into the FIFO up-next section ahead of remaining playlist or autoplay songs.
+    pub up_next: bool,
 }
 
 /// One row of a playlist: the playlist and the row's own id (its `setVideoId`).
@@ -70,14 +72,14 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None }
+        Self { track, jam: jam.map(Arc::new), row: None, up_next: false }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row }
+        Self { track, jam: None, row, up_next: false }
     }
 
     pub fn jam_id(&self) -> Option<&str> {
@@ -218,6 +220,8 @@ pub struct Queue {
     pub fill: Option<QueueFill>,
     /// Explicit songs are hidden: none join, and a queue started with some leaves them out.
     pub hide_explicit: bool,
+    /// Add to queue inserts into a FIFO up-next section ahead of remaining playlist or autoplay songs.
+    pub fifo_up_next: bool,
     /// Smart shuffle's songs mixed in since shuffle went on (see `mix_in`).
     mixed: std::collections::HashSet<String>,
     /// The rows picked while selecting songs out of the queue (`Picked`): kept on the songs
@@ -256,7 +260,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, fifo_up_next: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
     }
 
     /// The picks from row `from` on move down one: a song joining at or above them.
@@ -646,7 +650,10 @@ impl Queue {
     /// Play the entry after the current song: true when nothing was playing, so it starts now.
     pub fn play_next(&mut self, entry: impl Into<Entry>) -> bool {
         let at = self.index.map_or(0, |i| i + 1).min(self.entries.len());
-        let entry = entry.into();
+        let mut entry = entry.into();
+        if self.fifo_up_next {
+            entry.up_next = true;
+        }
         self.note_added(&entry.track.id);
         self.picks_inserted(at);
         self.entries.insert(at, entry);
@@ -682,9 +689,23 @@ impl Queue {
         }
     }
 
-    /// Add the entry at the end: true when nothing was playing, so it starts now.
+    /// Add the entry to the queue: into the FIFO up-next section when `fifo_up_next` is on,
+    /// or at the end otherwise. True when nothing was playing, so it starts now.
     pub fn enqueue(&mut self, entry: impl Into<Entry>) -> bool {
-        let entry = entry.into();
+        let mut entry = entry.into();
+        if self.fifo_up_next
+            && let Some(cur) = self.index
+        {
+            entry.up_next = true;
+            let mut at = (cur + 1).min(self.entries.len());
+            while self.entries.get(at).is_some_and(|e| e.up_next) {
+                at += 1;
+            }
+            self.note_added(&entry.track.id);
+            self.picks_inserted(at);
+            self.entries.insert(at, entry);
+            return false;
+        }
         self.note_added(&entry.track.id);
         self.entries.push(entry);
         if self.index.is_some() {
@@ -1497,6 +1518,59 @@ mod tests {
         assert!(q.remove(1).is_none());
         assert!(q.remove(5).is_none());
         assert_eq!(ids(&q), ["b", "c"]);
+    }
+
+    #[test]
+    fn fifo_up_next_is_off_by_default_and_appends_to_end() {
+        let mut q = queue(&["x", "p1", "p2"], 0, Repeat::Off);
+        assert!(!q.fifo_up_next);
+        assert!(!q.enqueue(track("a")));
+        assert!(!q.enqueue(track("b")));
+        assert_eq!(ids(&q), ["x", "p1", "p2", "a", "b"]);
+    }
+
+    #[test]
+    fn fifo_up_next_preserves_order_before_remaining_tracks() {
+        let mut q = queue(&["x", "p1", "p2"], 0, Repeat::Off);
+        q.fifo_up_next = true;
+        assert!(!q.enqueue(track("a")));
+        assert_eq!(ids(&q), ["x", "a", "p1", "p2"]);
+        assert!(!q.enqueue(track("b")));
+        assert_eq!(ids(&q), ["x", "a", "b", "p1", "p2"]);
+
+        // Advancing plays queued songs in FIFO order before remaining tracks.
+        assert!(q.advance());
+        assert_eq!(q.current().unwrap().id, "a");
+        assert!(!q.enqueue(track("c")));
+        assert_eq!(ids(&q), ["x", "a", "b", "c", "p1", "p2"]);
+        assert!(q.advance());
+        assert_eq!(q.current().unwrap().id, "b");
+        assert!(q.advance());
+        assert_eq!(q.current().unwrap().id, "c");
+        assert!(q.advance());
+        assert_eq!(q.current().unwrap().id, "p1");
+    }
+
+    #[test]
+    fn fifo_up_next_handles_play_next_add_many_and_empty_queue() {
+        // Play next stays ahead of subsequent Add to queue songs.
+        let mut q = queue(&["x", "p1", "p2"], 0, Repeat::Off);
+        q.fifo_up_next = true;
+        assert!(!q.play_next(track("n")));
+        assert!(!q.enqueue(track("a")));
+        assert!(!q.enqueue(track("b")));
+        assert_eq!(ids(&q), ["x", "n", "a", "b", "p1", "p2"]);
+
+        // Adding a collection with next=false preserves its order before remaining tracks.
+        assert!(!q.add_many(vec![track("c").into(), track("d").into()], false));
+        assert_eq!(ids(&q), ["x", "n", "a", "b", "c", "d", "p1", "p2"]);
+
+        // Empty queue still starts the first queued track and queues the next right after it.
+        let mut empty = Queue::new(Repeat::Off);
+        empty.fifo_up_next = true;
+        assert!(empty.enqueue(track("first")));
+        assert!(!empty.enqueue(track("second")));
+        assert_eq!((ids(&empty), empty.index), (vec!["first", "second"], Some(0)));
     }
 
     #[test]

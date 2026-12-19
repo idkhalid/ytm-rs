@@ -3087,6 +3087,12 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.autoplay, tr!("settings-autoplay"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-fifo-up-next"), Some(tr!("settings-fifo-up-next-desc")), |ui| {
+            if toggle(ui, &mut app.fifo_up_next, tr!("settings-fifo-up-next")).changed() {
+                app.queue.fifo_up_next = app.fifo_up_next;
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-pick-up-queue"), Some(tr!("settings-pick-up-queue-desc")), |ui| {
             toggle(ui, &mut app.pick_up_queue, tr!("settings-pick-up-queue"));
         });
